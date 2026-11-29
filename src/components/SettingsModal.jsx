@@ -786,6 +786,16 @@ export default function SettingsModal({
     updatePrivacyField('storyViewers', [...current]);
   }
 
+  function toggleStoryExcludedViewer(friendId) {
+    const current = new Set(privacy.storyExcludedViewers || []);
+    if (current.has(friendId)) {
+      current.delete(friendId);
+    } else {
+      current.add(friendId);
+    }
+    updatePrivacyField('storyExcludedViewers', [...current]);
+  }
+
   async function savePrivacy() {
     updatePrivacyField('lastSeen', privacy.lastSeen);
   }
@@ -1802,6 +1812,7 @@ export default function SettingsModal({
                     options={[
                       { value: 'everyone', label: 'Everyone' },
                       { value: 'friends', label: 'Friends Only' },
+                      { value: 'friends_except', label: 'Friends Except…' },
                       { value: 'nobody', label: 'No One' },
                       { value: 'selected', label: 'Selected People' },
                     ]}
@@ -1809,14 +1820,19 @@ export default function SettingsModal({
                     onChange={(v) => updatePrivacyField('story', v)}
                   />
 
-                  {privacy.story === 'selected' && (
+                  {(privacy.story === 'selected' || privacy.story === 'friends_except') && (
                     <div className="privacy-friend-picker privacy-picker-fullwidth">
                       <div className="privacy-picker-header">
                         <span className="privacy-friend-picker-heading">
-                          Friends permitted to see your stories
+                          {privacy.story === 'friends_except'
+                            ? 'Friends hidden from your stories'
+                            : 'Friends permitted to see your stories'}
                         </span>
                         <span className="privacy-picker-counter">
-                          {(privacy.storyViewers || []).length} of {friendsList.length} selected
+                          {(privacy.story === 'friends_except'
+                            ? privacy.storyExcludedViewers || []
+                            : privacy.storyViewers || []
+                          ).length} of {friendsList.length} selected
                         </span>
                       </div>
                       {friendsList.length === 0 ? (
@@ -1824,14 +1840,20 @@ export default function SettingsModal({
                       ) : (
                         friendsList.map((f) => {
                           const fId = String(f.id || f._id);
-                          const isChecked = (privacy.storyViewers || []).includes(fId);
+                          const isExcludedMode = privacy.story === 'friends_except';
+                          const isChecked = (isExcludedMode
+                            ? privacy.storyExcludedViewers || []
+                            : privacy.storyViewers || []
+                          ).includes(fId);
                           return (
                             <label key={fId} className="privacy-friend-item">
                               <input
                                 type="checkbox"
                                 checked={isChecked}
                                 disabled={busy}
-                                onChange={() => toggleStoryViewer(fId)}
+                                onChange={() =>
+                                  isExcludedMode ? toggleStoryExcludedViewer(fId) : toggleStoryViewer(fId)
+                                }
                               />
                               <UserAvatar userId={f.id} name={f.displayName || f.username} size="xs" />
                               <span>{f.displayName || f.username}</span>

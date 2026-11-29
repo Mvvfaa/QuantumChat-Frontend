@@ -102,4 +102,14 @@ export async function getReferralPreview(code) {
   return data;
 }
 
+export async function muteStatusUser(userId) {
+  const { data } = await client.post('/users/me/muted-statuses', { userId });
+  return data;
+}
+
+export async function unmuteStatusUser(userId) {
+  const { data } = await client.delete(`/users/me/muted-statuses/${encodeURIComponent(userId)}`);
+  return data;
+}
+
 export default client;

@@ -94,6 +94,7 @@ import useLiveStream from "../hooks/useLiveStream.js";
 import useOnboardingTour from "../hooks/useOnboardingTour.js";
 import usePinnedAndStarredMessages from "../hooks/usePinnedAndStarredMessages.js";
 import { useScreenshotProtection } from "../hooks/useScreenshotProtection.js";
+import { useStatusStore } from "../hooks/useStatusStore.js";
 import useVoiceRecorder from "../hooks/useVoiceRecorder.js";
 import { getWallpaperBackground, getWallpaperFx, preloadWallpaper } from '../theme/wallpaperBackgrounds.js';
 import activityStore from "../utils/activityStore.js";
@@ -303,6 +304,11 @@ export default function Chat() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [showCreateGroup, setShowCreateGroup] = useState(false);
+  const statusStore = useStatusStore(
+    hasLocalKeyring
+      ? { currentUser: user, users, notifSettings, onUserUpdated: updateSessionUser }
+      : { currentUser: null }
+  );
   const {
     folderEditor,
     setFolderEditor,
@@ -5250,6 +5256,18 @@ useEffect(() => {
           setShowVaultUnlock(true);
         }}
         storiesRailRef={storiesRailRef}
+        statusStore={statusStore}
+        onUserUpdated={updateSessionUser}
+        onStoryReplySent={(serverRaw, displayText) => {
+          if (!serverRaw) return;
+          recordActivityFromMessage(serverRaw);
+          if (
+            selectedRef.current?.type === "dm" &&
+            String(selectedRef.current.id) === String(serverRaw.to || serverRaw.from)
+          ) {
+            setMessages((prev) => mergeConfirmedMessage(prev, { serverRaw, displayText }));
+          }
+        }}
         users={users}
         onStoriesError={(msg) => {
           const text = String(msg || 'Something went wrong with your status');

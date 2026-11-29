@@ -7,6 +7,7 @@ import client from '../api/client.js';
 import { useChatLock } from '../context/ChatLockContext.jsx';
 import { useVault } from '../context/VaultContext.jsx';
 import { getDisplayName } from '../utils/getDisplayName.js';
+import StatusTabView from './StatusTabView.jsx';
 import UserAvatar from './UserAvatar.jsx';
 
 function formatShortRelative(iso) {
@@ -30,6 +31,7 @@ function isOnlineUser(u, onlineUserIds) {
 const FILTERS = [
   { id: 'all', label: 'All' },
   { id: 'unread', label: 'Unread' },
+  { id: 'status', label: 'Status' },
   { id: 'groups', label: 'Groups' },
   { id: 'friends', label: 'Friends' },
   // { id: 'discover', label: 'Discover' },
@@ -129,6 +131,12 @@ export default function ConversationList({
   onAcceptFriendRequest,
   onDeclineFriendRequest,
   onOpenFriend,
+  statusStore,
+  onOpenOwnStatus,
+  onOpenCreateSheet,
+  onOpenGroupStatus,
+  onOpenStatusHistory,
+  onOpenStatusPrivacy,
 }) {
   const { t, i18n } = useTranslation();
   const { isUnlocked: vaultUnlocked, isPeerVaulted } = useVault();
@@ -205,6 +213,7 @@ export default function ConversationList({
   }, [filter, conversations, friendSet]);
 
   const pendingFriendCount = incomingRequests.length;
+  const unviewedStatusCount = statusStore?.unviewedContactCount || 0;
 
   // User folders sit right after the built-in All / Unread / Groups tabs:
   // one tab per folder, or a single "Folders" dropdown once there are several.
@@ -732,6 +741,7 @@ export default function ConversationList({
               );
             }
             const showFriendBadge = f.id === 'friends' && pendingFriendCount > 0;
+            const showStatusBadge = f.id === 'status' && unviewedStatusCount > 0;
             return (
               <button
                 key={f.id}
@@ -741,10 +751,12 @@ export default function ConversationList({
                 aria-label={
                   showFriendBadge
                     ? `Friends, ${pendingFriendCount} pending request${pendingFriendCount === 1 ? '' : 's'}`
-                    : f.label
+                    : showStatusBadge
+                      ? `Status, ${unviewedStatusCount} unviewed update${unviewedStatusCount === 1 ? '' : 's'}`
+                      : f.label
                 }
                 className={`sidebar-filter-btn${activeTabId === f.id ? ' active' : ''}${
-                  showFriendBadge ? ' has-requests' : ''
+                  showFriendBadge || showStatusBadge ? ' has-requests' : ''
                 }${f.isFolder ? ' is-folder' : ''}`}
                 title={f.isFolder ? f.label : undefined}
                 onClick={() => onFilterChange(f.id)}
@@ -754,15 +766,21 @@ export default function ConversationList({
                     ? t('common.all', 'All')
                     : f.id === 'unread'
                       ? t('nav.unread', 'Unread')
-                      : f.id === 'groups'
-                        ? t('nav.groups', 'Groups')
-                        : f.id === 'friends'
-                          ? t('common.friendsOnly', 'Friends')
-                          : f.label}
+                      : f.id === 'status'
+                        ? t('nav.status', 'Status')
+                        : f.id === 'groups'
+                          ? t('nav.groups', 'Groups')
+                          : f.id === 'friends'
+                            ? t('common.friendsOnly', 'Friends')
+                            : f.label}
                 </span>
                 {showFriendBadge ? (
                   <span className="sidebar-filter-badge" aria-hidden="true">
                     {pendingFriendCount > 9 ? '9+' : pendingFriendCount}
+                  </span>
+                ) : showStatusBadge ? (
+                  <span className="sidebar-filter-badge status-tab-badge" aria-hidden="true">
+                    {unviewedStatusCount > 9 ? '9+' : unviewedStatusCount}
                   </span>
                 ) : null}
               </button>
@@ -835,18 +853,20 @@ export default function ConversationList({
           )
         : null}
 
-      <div className="sidebar-create-row" data-tour="new-chat-btn">
-        <button type="button" className="create-group-btn" onClick={onCreateGroup}>
-          <UserPlus size={16} strokeWidth={2} aria-hidden="true" />
-          {t('nav.newChat', 'New group')}
-        </button>
-        {onCreateFolder ? (
-          <button type="button" className="create-group-btn" onClick={() => onCreateFolder(null)}>
-            <FolderPlus size={16} strokeWidth={2} aria-hidden="true" />
-            New folder
+      {filter !== 'status' && (
+        <div className="sidebar-create-row" data-tour="new-chat-btn">
+          <button type="button" className="create-group-btn" onClick={onCreateGroup}>
+            <UserPlus size={16} strokeWidth={2} aria-hidden="true" />
+            {t('nav.newChat', 'New group')}
           </button>
-        ) : null}
-      </div>
+          {onCreateFolder ? (
+            <button type="button" className="create-group-btn" onClick={() => onCreateFolder(null)}>
+              <FolderPlus size={16} strokeWidth={2} aria-hidden="true" />
+              New folder
+            </button>
+          ) : null}
+        </div>
+      )}
 
       {activeFolder ? (
         <div className="folder-bar">
@@ -868,7 +888,18 @@ export default function ConversationList({
         </div>
       ) : null}
 
-      {filter === 'discover' || filter === 'public' ? (
+      {filter === 'status' && statusStore ? (
+        <StatusTabView
+          currentUser={currentUser}
+          statusStore={statusStore}
+          searchQuery={searchQuery}
+          onOpenOwnStatus={onOpenOwnStatus}
+          onOpenCreateSheet={onOpenCreateSheet}
+          onOpenGroup={onOpenGroupStatus}
+          onOpenHistory={onOpenStatusHistory}
+          onOpenPrivacy={onOpenStatusPrivacy}
+        />
+      ) : filter === 'discover' || filter === 'public' ? (
         <div className="user-list discover-list">
           {discoverLoading ? (
             [1, 2, 3].map((i) => (
