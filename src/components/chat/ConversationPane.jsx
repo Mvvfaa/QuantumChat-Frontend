@@ -21,6 +21,9 @@ export default function ConversationPane({
   vaultUnlocked,
   onOpenVault,
   storiesRailRef,
+  statusStore,
+  onUserUpdated,
+  onStoryReplySent,
   users,
   onStoriesError,
   notifSettings,
@@ -118,6 +121,9 @@ export default function ConversationPane({
               liveStreams={liveStreams}
               onGoLive={onGoLive}
               onWatchLive={onWatchLive}
+              statusStore={statusStore}
+              onUserUpdated={onUserUpdated}
+              onReplySent={onStoryReplySent}
             />
             <div className="sidebar-search">
               <input
@@ -172,6 +178,12 @@ export default function ConversationPane({
             onlineUserIds={onlineUserIds} 
             hasMoreContacts={hasMoreContacts}
             onLoadMoreContacts={onLoadMoreContacts}
+            statusStore={statusStore}
+            onOpenOwnStatus={() => storiesRailRef?.current?.openOwnStories()}
+            onOpenCreateSheet={() => storiesRailRef?.current?.openCreateSheet()}
+            onOpenGroupStatus={(group, section) => storiesRailRef?.current?.openGroup(group, section)}
+            onOpenStatusHistory={() => storiesRailRef?.current?.openHistory('active')}
+            onOpenStatusPrivacy={() => storiesRailRef?.current?.openPrivacy()}
           />
         ) : (
           <p className="empty-hint">Set up your device key to see people.</p>

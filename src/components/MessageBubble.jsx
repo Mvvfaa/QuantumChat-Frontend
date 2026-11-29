@@ -267,7 +267,7 @@ function MessageBubble({
 
   const receiptStatus = useMemo(() => {
     if (!isMine) return null;
-    if (message._status === 'sending') return 'sending';
+    if (message._status === 'sending' || message._status === 'waiting') return message._status;
     if (message.group) {
       const readSet = new Set(
         (Array.isArray(message.readBy) ? message.readBy : [])
