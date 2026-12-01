@@ -53,6 +53,60 @@ const ALIGNS = [
 ];
 const TEXT_COLORS = ['#ffffff', '#111827', '#fef08a', '#fda4af', '#86efac', '#93c5fd'];
 const EMOJIS = ['😊', '❤️', '🔥', '✨', '🎉', '😂', '🙏', '🌈'];
+const DRAW_COLORS = [
+  { label: 'White', value: '#ffffff' },
+  { label: 'Black', value: '#111111' },
+  { label: 'Red', value: '#ef4444' },
+  { label: 'Blue', value: '#3b82f6' },
+  { label: 'Green', value: '#22c55e' },
+  { label: 'Yellow', value: '#facc15' },
+  { label: 'Pink', value: '#ec4899' },
+  { label: 'Purple', value: '#a855f7' },
+];
+const TEXT_STATUS_WIDTH = 720;
+const TEXT_STATUS_HEIGHT = 1280;
+
+function paintDrawingStroke(ctx, stroke, width, height) {
+  if (!stroke.points.length) return;
+  ctx.save();
+  ctx.globalCompositeOperation = stroke.tool === 'eraser' ? 'destination-out' : 'source-over';
+  ctx.strokeStyle = stroke.color;
+  ctx.fillStyle = stroke.color;
+  ctx.lineWidth = stroke.size * width;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (stroke.points.length === 1) {
+    const point = stroke.points[0];
+    ctx.beginPath();
+    ctx.arc(point.x * width, point.y * height, (stroke.size * width) / 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+  ctx.beginPath();
+  ctx.moveTo(stroke.points[0].x * width, stroke.points[0].y * height);
+  for (let i = 1; i < stroke.points.length - 1; i += 1) {
+    const point = stroke.points[i];
+    const next = stroke.points[i + 1];
+    ctx.quadraticCurveTo(
+      point.x * width,
+      point.y * height,
+      ((point.x + next.x) / 2) * width,
+      ((point.y + next.y) / 2) * height
+    );
+  }
+  const last = stroke.points[stroke.points.length - 1];
+  ctx.lineTo(last.x * width, last.y * height);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function redrawTextStatusStrokes(canvas, strokes) {
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  strokes.forEach((stroke) => paintDrawingStroke(ctx, stroke, canvas.width, canvas.height));
+}
 
 function cssBackground(fill) {
   if (typeof fill === 'string') return fill;
@@ -130,6 +184,7 @@ export async function renderTextStoryToFile(text, {
   italic = false,
   underline = false,
   shadow = true,
+  drawingStrokes = [],
 }) {
   const bg = BACKGROUNDS.find((b) => b.id === backgroundId) || BACKGROUNDS[0];
   const font = FONTS.find((f) => f.id === fontId) || FONTS[0];
@@ -144,6 +199,10 @@ export async function renderTextStoryToFile(text, {
   canvas.height = H;
   const ctx = canvas.getContext('2d');
   paintFill(ctx, bg.fill, W, H);
+  const drawingCanvas = document.createElement('canvas');
+  drawingCanvas.width = W;
+  drawingCanvas.height = H;
+  redrawTextStatusStrokes(drawingCanvas, drawingStrokes);
 
   const raw = String(text || '').trim().slice(0, MAX_CHARS);
   let fontSize = Number(requestedFontSize) || (raw.length > 220 ? 36 : raw.length > 120 ? 44 : raw.length > 60 ? 54 : 64);
@@ -183,6 +242,7 @@ export async function renderTextStoryToFile(text, {
     y += lineHeight;
   }
   ctx.restore();
+  ctx.drawImage(drawingCanvas, 0, 0);
 
   const blob = await new Promise((resolve, reject) => {
     canvas.toBlob(
@@ -206,8 +266,18 @@ export default function TextStoryComposer({ friends = [], onCancel, onConfirm, u
   const [italic, setItalic] = useState(false);
   const [underline, setUnderline] = useState(false);
   const [shadow, setShadow] = useState(true);
+  const [drawMode, setDrawMode] = useState(null);
+  const [drawTool, setDrawTool] = useState('pen');
+  const [drawColor, setDrawColor] = useState(DRAW_COLORS[0].value);
+  const [customDrawColor, setCustomDrawColor] = useState(DRAW_COLORS[0].value);
+  const [drawSize, setDrawSize] = useState(10);
+  const [drawingStrokes, setDrawingStrokes] = useState([]);
+  const [drawingUndo, setDrawingUndo] = useState([]);
+  const [drawingRedo, setDrawingRedo] = useState([]);
   const textDragRef = useRef(null);
   const textRotateRef = useRef(null);
+  const drawingCanvasRef = useRef(null);
+  const activeStrokeRef = useRef(null);
   const [textHistory, setTextHistory] = useState([]);
   const [textFuture, setTextFuture] = useState([]);
   const [rendering, setRendering] = useState(false);
@@ -222,6 +292,95 @@ export default function TextStoryComposer({ friends = [], onCancel, onConfirm, u
   const font = useMemo(() => FONTS.find((f) => f.id === fontId) || FONTS[0], [fontId]);
   const busy = uploading || rendering;
   const canPost = text.trim().length > 0 && !busy;
+  useEffect(() => {
+    redrawTextStatusStrokes(drawingCanvasRef.current, drawingStrokes);
+  }, [drawingStrokes]);
+
+  function getDrawingPoint(event) {
+    const rect = drawingCanvasRef.current?.getBoundingClientRect();
+    if (!rect) return null;
+    return {
+      x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
+      y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
+    };
+  }
+  function startTextDrawing(event) {
+    if (!drawMode || busy) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const point = getDrawingPoint(event);
+    if (!point) return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    const stroke = {
+      tool: drawTool,
+      color: drawColor,
+      size: drawSize / TEXT_STATUS_WIDTH,
+      points: [point],
+    };
+    activeStrokeRef.current = { pointerId: event.pointerId, stroke };
+    paintDrawingStroke(
+      drawingCanvasRef.current.getContext('2d'),
+      stroke,
+      drawingCanvasRef.current.width,
+      drawingCanvasRef.current.height
+    );
+  }
+  function continueTextDrawing(event) {
+    const active = activeStrokeRef.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    const events = event.nativeEvent?.getCoalescedEvents?.() || [event];
+    const ctx = drawingCanvasRef.current?.getContext('2d');
+    if (!ctx) return;
+    for (const nativeEvent of events) {
+      const point = getDrawingPoint(nativeEvent);
+      if (!point) continue;
+      const previous = active.stroke.points[active.stroke.points.length - 1];
+      active.stroke.points.push(point);
+      ctx.save();
+      ctx.globalCompositeOperation = active.stroke.tool === 'eraser' ? 'destination-out' : 'source-over';
+      ctx.strokeStyle = active.stroke.color;
+      ctx.lineWidth = active.stroke.size * drawingCanvasRef.current.width;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(previous.x * drawingCanvasRef.current.width, previous.y * drawingCanvasRef.current.height);
+      ctx.lineTo(point.x * drawingCanvasRef.current.width, point.y * drawingCanvasRef.current.height);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+  function finishTextDrawing(event) {
+    const active = activeStrokeRef.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    setDrawingUndo((items) => [...items, drawingStrokes]);
+    setDrawingStrokes((items) => [...items, active.stroke]);
+    setDrawingRedo([]);
+    activeStrokeRef.current = null;
+  }
+  function cancelTextDrawing(event) {
+    if (activeStrokeRef.current?.pointerId !== event.pointerId) return;
+    activeStrokeRef.current = null;
+    redrawTextStatusStrokes(drawingCanvasRef.current, drawingStrokes);
+  }
+  function undoTextDrawing() {
+    if (!drawingUndo.length) return;
+    setDrawingRedo((items) => [...items, drawingStrokes]);
+    setDrawingStrokes(drawingUndo[drawingUndo.length - 1]);
+    setDrawingUndo((items) => items.slice(0, -1));
+  }
+  function redoTextDrawing() {
+    if (!drawingRedo.length) return;
+    setDrawingUndo((items) => [...items, drawingStrokes]);
+    setDrawingStrokes(drawingRedo[drawingRedo.length - 1]);
+    setDrawingRedo((items) => items.slice(0, -1));
+  }
+  function clearTextDrawing() {
+    if (!drawingStrokes.length) return;
+    setDrawingUndo((items) => [...items, drawingStrokes]);
+    setDrawingStrokes([]);
+    setDrawingRedo([]);
+  }
   function rememberTextPosition(previous) {
     setTextHistory((items) => [...items.slice(-19), previous]);
     setTextFuture([]);
@@ -262,7 +421,7 @@ export default function TextStoryComposer({ friends = [], onCancel, onConfirm, u
     setRendering(true);
     try {
       const options = opts.buildOptions(status);
-      const file = await renderTextStoryToFile(text, { backgroundId, fontId, align, textColor, fontSize, position: textPosition, rotation: textRotation, italic, underline, shadow });
+      const file = await renderTextStoryToFile(text, { backgroundId, fontId, align, textColor, fontSize, position: textPosition, rotation: textRotation, italic, underline, shadow, drawingStrokes });
       await onConfirm?.(file, opts.computeTtlMs(), opts.allowReplies, options);
     } catch (err) {
       onError?.(err?.message || 'Could not create text status');
@@ -275,7 +434,7 @@ export default function TextStoryComposer({ friends = [], onCancel, onConfirm, u
     if (!text.trim()) return;
     setRendering(true);
     try {
-      const file = await renderTextStoryToFile(text, { backgroundId, fontId, align, textColor, fontSize, position: textPosition, rotation: textRotation, italic, underline, shadow });
+      const file = await renderTextStoryToFile(text, { backgroundId, fontId, align, textColor, fontSize, position: textPosition, rotation: textRotation, italic, underline, shadow, drawingStrokes });
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       setPreviewFile(file);
       setPreviewUrl(URL.createObjectURL(file));
@@ -307,6 +466,7 @@ export default function TextStoryComposer({ friends = [], onCancel, onConfirm, u
             fontSize: `${Math.min(64, Math.max(28, fontSize))}px`,
           }}
           onPointerMove={(event) => {
+            if (drawMode) return;
             const drag = textDragRef.current;
             const rect = event.currentTarget.getBoundingClientRect();
             if (drag) {
@@ -324,6 +484,7 @@ export default function TextStoryComposer({ friends = [], onCancel, onConfirm, u
             }
           }}
           onPointerUp={() => {
+            if (drawMode) return;
             if (textDragRef.current?.moved) {
               rememberTextPosition(textDragRef.current.initial);
             }
@@ -334,10 +495,26 @@ export default function TextStoryComposer({ friends = [], onCancel, onConfirm, u
             textRotateRef.current = null;
           }}
           onPointerCancel={() => {
+            if (drawMode) {
+              activeStrokeRef.current = null;
+              redrawTextStatusStrokes(drawingCanvasRef.current, drawingStrokes);
+              return;
+            }
             textDragRef.current = null;
             textRotateRef.current = null;
           }}
         >
+          <canvas
+            ref={drawingCanvasRef}
+            className={`text-story-drawing-canvas${drawMode ? ' active' : ''}`}
+            width={TEXT_STATUS_WIDTH}
+            height={TEXT_STATUS_HEIGHT}
+            aria-label="Text status drawing layer"
+            onPointerDown={startTextDrawing}
+            onPointerMove={continueTextDrawing}
+            onPointerUp={finishTextDrawing}
+            onPointerCancel={cancelTextDrawing}
+          />
           <textarea
             className="text-story-input"
             value={text}
@@ -357,7 +534,7 @@ export default function TextStoryComposer({ friends = [], onCancel, onConfirm, u
               color: textColor,
             }}
             onPointerDown={(event) => {
-              if (busy) return;
+              if (busy || drawMode) return;
               event.currentTarget.setPointerCapture?.(event.pointerId);
               textDragRef.current = {
                 startX: event.clientX,
@@ -391,6 +568,52 @@ export default function TextStoryComposer({ friends = [], onCancel, onConfirm, u
         </div>
 
         <div className="text-story-options">
+          <div className="text-story-drawing-tools" aria-label="Text status drawing tools">
+            <div className="text-story-drawing-actions">
+              <button type="button" className={drawMode === 'pen' && drawTool === 'pen' ? 'active' : ''} aria-pressed={drawMode === 'pen' && drawTool === 'pen'} onClick={() => { setDrawTool('pen'); setDrawMode((mode) => mode === 'pen' ? null : 'pen'); }}>
+                Draw
+              </button>
+              <button type="button" className={drawMode === 'pen' && drawTool === 'eraser' ? 'active' : ''} aria-pressed={drawMode === 'pen' && drawTool === 'eraser'} onClick={() => { setDrawTool('eraser'); setDrawMode('pen'); }}>
+                Eraser
+              </button>
+              <button type="button" className={drawMode === null ? 'active' : ''} aria-pressed={drawMode === null} onClick={() => setDrawMode(null)}>
+                Edit text
+              </button>
+              <button type="button" onClick={undoTextDrawing} disabled={!drawingUndo.length} aria-label="Undo drawing">Undo draw</button>
+              <button type="button" onClick={redoTextDrawing} disabled={!drawingRedo.length} aria-label="Redo drawing">Redo draw</button>
+              <button type="button" onClick={clearTextDrawing} disabled={!drawingStrokes.length}>Clear drawing</button>
+            </div>
+            {drawMode && (
+              <>
+                <div className="text-story-draw-colors" role="group" aria-label="Drawing color">
+                  {DRAW_COLORS.map((item) => (
+                    <button
+                      key={item.value}
+                      type="button"
+                      className={`text-story-draw-color${drawColor === item.value ? ' active' : ''}`}
+                      style={{ backgroundColor: item.value }}
+                      title={item.label}
+                      aria-label={item.label}
+                      onClick={() => setDrawColor(item.value)}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={customDrawColor}
+                    aria-label="Custom drawing color"
+                    onChange={(event) => {
+                      setCustomDrawColor(event.target.value);
+                      setDrawColor(event.target.value);
+                    }}
+                  />
+                </div>
+                <label className="text-story-draw-size">
+                  {drawTool === 'eraser' ? 'Eraser size' : 'Brush size'}
+                  <input type="range" min="3" max="36" value={drawSize} onChange={(event) => setDrawSize(Number(event.target.value))} />
+                </label>
+              </>
+            )}
+          </div>
           <p className="story-composer-ttl-label">Background</p>
           <div className="text-story-swatches" role="group" aria-label="Background">
             {BACKGROUNDS.map((b) => (
