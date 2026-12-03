@@ -117,8 +117,22 @@ function probeMediaDuration(file) {
 
 
 
-function buildStoryEnvelopes(audience, keyB64, ivB64) {
-  const secretPayload = JSON.stringify({ keyB64, ivB64 });
+/**
+ * Each envelope seals the media key for one viewer. The caption and its free
+ * placement ride along inside it: the server drops plaintext captions on sealed
+ * stories, so this is the only way they reach viewers without leaking.
+ */
+function buildStoryEnvelopes(audience, keyB64, ivB64, captionMeta = null) {
+  const secret = { keyB64, ivB64 };
+  const caption = typeof captionMeta?.caption === 'string' ? captionMeta.caption.trim().slice(0, 200) : '';
+  if (caption) {
+    secret.caption = caption;
+    secret.captionMode = captionMeta.captionMode === 'free' ? 'free' : 'fixed';
+    if (secret.captionMode === 'free' && captionMeta.captionStyle) {
+      secret.captionStyle = captionMeta.captionStyle;
+    }
+  }
+  const secretPayload = JSON.stringify(secret);
   return audience.map((u) => {
     const keys = (u.publicKeys || []).filter(Boolean);
     if (!keys.length) throw new Error(`Missing X5 keys for ${u.username || u.id}`);
@@ -478,7 +492,11 @@ const StoriesRail = forwardRef(function StoriesRail(
           );
         }
 
-        const envelopes = buildStoryEnvelopes(audience, sealed.keyB64, sealed.ivB64);
+        const envelopes = buildStoryEnvelopes(audience, sealed.keyB64, sealed.ivB64, {
+          caption: options.caption,
+          captionMode: options.captionMode,
+          captionStyle: options.captionStyle,
+        });
 
         form.append(
           'file',

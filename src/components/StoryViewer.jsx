@@ -35,6 +35,7 @@ import {
   storyMediaCache,
   unlockStoryKey,
   viewerCanSeeStory,
+  withSealedCaption,
 } from '../utils/storyMedia.js';
 import ConfirmDialog from './ConfirmDialog.jsx';
 import LazyChunkErrorBoundary, { ModalLoadingFallback } from './LazyChunkErrorBoundary.jsx';
@@ -156,7 +157,9 @@ const StoryViewer = forwardRef(function StoryViewer(
   const [index, setIndex] = useState(startIndex || 0);
 
   const activeGroup = viewerQueue[groupIndex] || group;
-  const story = activeGroup?.items?.[index];
+  const rawStory = activeGroup?.items?.[index];
+  // Sealed stories carry their caption inside the viewer's encrypted envelope.
+  const story = useMemo(() => withSealedCaption(rawStory, currentUserId), [rawStory, currentUserId]);
   const isOwn = String(activeGroup?.user?.id) === String(currentUserId);
   const isMutedOwner = Boolean(!isOwn && mutedUserIds?.has(String(activeGroup?.user?.id)));
 
