@@ -27,6 +27,10 @@ client.interceptors.request.use((config) => {
 export async function viewStory(id) {
   return client.post(`/stories/${id}/view`);
 }
+export async function reactToStory(id, emoji) {
+  const { data } = await client.post(`/stories/${id}/react`, { emoji });
+  return data;
+}
 export async function getStoryViewers(id) {
   const { data } = await client.get(`/stories/${id}/viewers`);
   return data;
