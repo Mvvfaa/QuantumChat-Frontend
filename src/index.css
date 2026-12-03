@@ -24202,3 +24202,193 @@ body.theme-light .chat-screenshot-shield {
   0%, 60% { background: rgba(255, 193, 7, 0.28); }
   100% { background: transparent; }
 }
+
+
+/* ===== Status reactions, stickers, audience selector, viewer reactions ===== */
+.story-quick-react-btn.active {
+  background: rgba(59, 130, 246, 0.45);
+  border-color: rgba(147, 197, 253, 0.85);
+  transform: scale(1.08);
+}
+.story-quick-react-close {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(15, 23, 42, 0.7);
+  color: #f8fafc;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.story-sticker-picker {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  width: min(320px, calc(100vw - 24px));
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  padding: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(12px);
+  z-index: 30;
+}
+.story-sticker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 230px;
+  overflow-y: auto;
+  padding-top: 6px;
+}
+.story-sticker-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px 6px;
+  border: 0;
+  border-radius: 12px;
+  color: #ffffff;
+  cursor: pointer;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.story-sticker-item:hover:not(:disabled) {
+  transform: scale(1.05);
+}
+.story-sticker-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.story-sticker-emoji {
+  font-size: 28px;
+  line-height: 1;
+}
+.story-sticker-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.story-reply-sticker {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 96px;
+  padding: 12px 16px;
+  margin-top: 6px;
+  border-radius: 16px;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+.story-reply-sticker-emoji {
+  font-size: 38px;
+  line-height: 1;
+}
+.story-reply-sticker-label {
+  font-size: 12px;
+  font-weight: 700;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+.story-viewers-sheet-reaction {
+  font-size: 18px;
+  line-height: 1;
+  margin-right: 6px;
+}
+/* The viewers sheet used var(--surface, #111), which no theme defines, so in the
+   light theme it rendered dark-on-dark. Use the theme's own surface + text. */
+.story-viewers-sheet {
+  background: var(--bg-elevated, #111);
+  color: var(--text-primary, #f8fafc);
+}
+.story-viewers-sheet-header button {
+  color: inherit;
+}
+/* The fullscreen viewer is always dark; the light-theme rules for these
+   elements (#0f172a text) out-rank .story-viewer-fullscreen and made the
+   owner's name, "Viewed by" count and Delete invisible. */
+[data-theme='light'] .story-viewer-fullscreen .story-viewer-user,
+[data-theme='light'] .story-viewer-fullscreen .story-viewers-btn,
+[data-theme='light'] .story-viewer-fullscreen .story-delete-btn,
+[data-theme='light'] .story-viewer-fullscreen .story-caption,
+body.theme-light .story-viewer-fullscreen .story-viewer-user,
+body.theme-light .story-viewer-fullscreen .story-viewers-btn,
+body.theme-light .story-viewer-fullscreen .story-delete-btn,
+body.theme-light .story-viewer-fullscreen .story-caption {
+  color: #f8fafc;
+}
+/* The composer dialog squeezes the preview box (down to 160px) while the photo
+   kept its own 320px height, so the top and bottom of the photo were cropped and
+   a free-placed caption could land off the real image. Fit the media to the box. */
+.story-composer-preview {
+  height: min(320px, 40vh);
+  flex-shrink: 0;
+}
+.story-composer-preview img,
+.story-composer-preview video {
+  height: 100%;
+  max-height: 100%;
+}
+/* Captions sit over the photo, so give them a shadow for light images. */
+.story-viewer-fullscreen .story-caption {
+  font-size: 15px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+}
+[data-theme='light'] .story-viewer-fullscreen .story-viewer-user-meta,
+body.theme-light .story-viewer-fullscreen .story-viewer-user-meta {
+  color: rgba(248, 250, 252, 0.75);
+}
+.story-composer-audience {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.18);
+}
+.story-audience-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.story-audience-picker {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.35);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+.story-audience-picker-hint {
+  margin: 0 0 6px;
+  font-size: 12px;
+  opacity: 0.85;
+}
+.story-audience-empty {
+  margin: 4px 0 0;
+  font-size: 12px;
+  opacity: 0.7;
+}
+.story-audience-friend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 140px;
+  overflow-y: auto;
+}
+.story-audience-friend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.story-audience-friend-item:hover {
+  background: rgba(148, 163, 184, 0.14);
+}
+.story-audience-friend-item.checked {
+  background: rgba(59, 130, 246, 0.18);
+}

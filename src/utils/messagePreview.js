@@ -79,6 +79,7 @@ function resolvePayloadType(obj) {
         return obj.text.trim();
       }
       if (obj.replyMediaKind) {
+        if (obj.replyMediaKind === 'sticker') return obj.sticker?.emoji ? `${obj.sticker.emoji} Sticker` : 'Sticker';
         if (obj.replyMediaKind === 'gif') return 'GIF';
         if (obj.replyMediaKind === 'voice') return 'Voice note';
         if (obj.replyMediaKind === 'video') return 'Video';

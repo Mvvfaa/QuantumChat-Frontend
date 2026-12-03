@@ -12,6 +12,7 @@ import {
   Share2,
   Smile,
   Square,
+  Sticker,
   Trash2,
   Volume2,
   VolumeX,
@@ -19,7 +20,7 @@ import {
 } from 'lucide-react';
 import { forwardRef, lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import client, { submitReport } from '../api/client.js';
+import client, { reactToStory, submitReport } from '../api/client.js';
 import { getSocket } from '../api/socket.js';
 import { pickRandom, sealBytes, sealMessage } from '../crypto/keys.js';
 import { getCurrentKeySet } from '../crypto/keyStorage.js';
@@ -34,9 +35,11 @@ import {
   storyMediaCache,
   unlockStoryKey,
   viewerCanSeeStory,
+  withSealedCaption,
 } from '../utils/storyMedia.js';
 import ConfirmDialog from './ConfirmDialog.jsx';
 import LazyChunkErrorBoundary, { ModalLoadingFallback } from './LazyChunkErrorBoundary.jsx';
+import StickerPicker from './StickerPicker.jsx';
 import StoryCaptionOverlay from './StoryCaptionOverlay.jsx';
 import { useToast } from './ToastProvider.jsx';
 import UserAvatar from './UserAvatar.jsx';
@@ -46,7 +49,7 @@ const HighlightPickerSheet = lazy(() => import('./HighlightPickerSheet.jsx'));
 const IMAGE_DURATION_MS = 5000;
 const TEXT_DURATION_MS = 5000;
 const MAX_VIDEO_DURATION_MS = 30_000;
-const QUICK_REACTIONS = ['❤️', '😂', '😮', '😢', '🙏', '🔥'];
+const QUICK_REACTIONS = ['😍', '😂', '😮', '😥', '🙏', '👏', '🎉', '💯'];
 
 const REPORT_REASONS = [
   { value: 'spam', label: 'Spam' },
@@ -99,6 +102,15 @@ function StoryViewersSheet({ viewerCount, viewers, viewersHidden, viewersHiddenR
               <div key={v.id} className="story-viewers-sheet-row">
                 <UserAvatar userId={v.id} name={v.username} hasAvatar={v.hasAvatar} size="sm" />
                 <span className="story-viewers-sheet-name">{v.username}</span>
+                {v.reaction && (
+                  <span
+                    className="story-viewers-sheet-reaction"
+                    aria-label={`Reacted ${v.reaction}`}
+                    title={`Reacted ${v.reaction}`}
+                  >
+                    {v.reaction}
+                  </span>
+                )}
                 <span className="story-viewers-sheet-time">
                   {formatStatusTimestamp(v.viewedAt)}
                 </span>
@@ -145,7 +157,9 @@ const StoryViewer = forwardRef(function StoryViewer(
   const [index, setIndex] = useState(startIndex || 0);
 
   const activeGroup = viewerQueue[groupIndex] || group;
-  const story = activeGroup?.items?.[index];
+  const rawStory = activeGroup?.items?.[index];
+  // Sealed stories carry their caption inside the viewer's encrypted envelope.
+  const story = useMemo(() => withSealedCaption(rawStory, currentUserId), [rawStory, currentUserId]);
   const isOwn = String(activeGroup?.user?.id) === String(currentUserId);
   const isMutedOwner = Boolean(!isOwn && mutedUserIds?.has(String(activeGroup?.user?.id)));
 
@@ -201,6 +215,9 @@ const StoryViewer = forwardRef(function StoryViewer(
   const [gifQuery, setGifQuery] = useState('');
   const [gifResults, setGifResults] = useState([]);
   const [gifLoading, setGifLoading] = useState(false);
+  const [stickerPickerOpen, setStickerPickerOpen] = useState(false);
+  const [reactionBarOpen, setReactionBarOpen] = useState(false);
+  const [myReactionsMap, setMyReactionsMap] = useState({});
   const [saveHighlightOpen, setSaveHighlightOpen] = useState(false);
 
   const videoElRef = useRef(null);
@@ -231,10 +248,14 @@ const StoryViewer = forwardRef(function StoryViewer(
     emojiPickerOpen ||
     reactionPickerOpen ||
     gifPickerOpen ||
+    stickerPickerOpen ||
+    reactionBarOpen ||
     saveHighlightOpen ||
     replyRecording ||
     Boolean(blockedReason) ||
     !mediaUrl;
+
+  const activeReaction = story?.id ? (myReactionsMap[story.id] ?? story.myReaction ?? null) : null;
 
   const durationMs = useMemo(() => {
     if (!story) return IMAGE_DURATION_MS;
@@ -535,13 +556,33 @@ const StoryViewer = forwardRef(function StoryViewer(
       if (String(payload.storyId) !== String(story.id)) return;
       setViewerCount(payload.viewerCount);
       if (payload.anonymous || !payload.viewer) return;
-      setViewers((prev) => [
-        { ...payload.viewer, viewedAt: payload.viewedAt },
-        ...prev.filter((v) => v.id !== payload.viewer.id),
-      ]);
+      setViewers((prev) => {
+        const existing = prev.find((v) => v.id === payload.viewer.id);
+        return [
+          {
+            ...payload.viewer,
+            viewedAt: payload.viewedAt,
+            // story:viewed carries no reaction; keep the one we already know about.
+            reaction: payload.viewer.reaction ?? existing?.reaction ?? null,
+          },
+          ...prev.filter((v) => v.id !== payload.viewer.id),
+        ];
+      });
+    }
+    function onReacted(payload) {
+      if (String(payload.storyId) !== String(story.id)) return;
+      setViewers((prev) =>
+        prev.map((v) =>
+          String(v.id) === String(payload.viewerId) ? { ...v, reaction: payload.emoji } : v
+        )
+      );
     }
     socket.on('story:viewed', onViewed);
-    return () => socket.off('story:viewed', onViewed);
+    socket.on('story:reacted', onReacted);
+    return () => {
+      socket.off('story:viewed', onViewed);
+      socket.off('story:reacted', onReacted);
+    };
   }, [story?.id, isOwn]);
 
   useEffect(() => {
@@ -565,6 +606,24 @@ const StoryViewer = forwardRef(function StoryViewer(
       cancelled = true;
     };
   }, [story?.id, isOwn]);
+
+  useEffect(() => {
+    if (!viewersOpen || !isOwn || !story?.id) return undefined;
+    let cancelled = false;
+    client
+      .get(`/stories/${story.id}/viewers`)
+      .then((res) => {
+        if (cancelled) return;
+        setViewerCount(res.data?.data?.viewerCount || 0);
+        setViewers(res.data?.data?.viewers || []);
+        setViewersHidden(Boolean(res.data?.data?.viewersHidden));
+        setViewersHiddenReason(res.data?.data?.viewersHiddenReason || '');
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [viewersOpen, isOwn, story?.id]);
 
   useImperativeHandle(
     ref,
@@ -590,6 +649,8 @@ const StoryViewer = forwardRef(function StoryViewer(
 
       if (e.key === 'Escape') {
         if (viewersOpen) setViewersOpen(false);
+        else if (stickerPickerOpen) setStickerPickerOpen(false);
+        else if (reactionBarOpen) setReactionBarOpen(false);
         else if (menuOpen) setMenuOpen(false);
         else onClose?.();
         return;
@@ -695,19 +756,22 @@ const StoryViewer = forwardRef(function StoryViewer(
       return;
     }
 
-    // Swipe up -> viewers sheet (own) or focus reply bar (others)
+    // Swipe up -> viewers sheet (own) or open reaction/reply bar (others)
     if (dy < -60 && Math.abs(dy) > Math.abs(dx)) {
       if (isOwn) {
         setViewersOpen(true);
-      } else if (story?.allowReplies !== false) {
-        replyInputRef.current?.focus();
+      } else {
+        setReactionBarOpen(true);
+        if (story?.allowReplies !== false) {
+          replyInputRef.current?.focus();
+        }
       }
       return;
     }
 
     if (ps.moved) return;
 
-    // Tap left (< 35%) = previous, tap right (>= 35%) = next; double-tap = heart
+    // Tap left (< 35%) = previous, tap right (>= 35%) = next; double-tap = react 😍
     const now = Date.now();
     if (!isOwn && now - lastTapAtRef.current < 260) {
       lastTapAtRef.current = 0;
@@ -715,7 +779,7 @@ const StoryViewer = forwardRef(function StoryViewer(
         clearTimeout(singleTapTimerRef.current);
         singleTapTimerRef.current = null;
       }
-      handleReact('❤️');
+      handleReact('😍');
       return;
     }
     lastTapAtRef.current = now;
@@ -1187,8 +1251,9 @@ const StoryViewer = forwardRef(function StoryViewer(
 
   async function handleReact(emoji, retryClientId, storySnapshot) {
     const targetStory = storySnapshot || story;
-    if (reacting || !targetStory) return;
+    if (reacting || !targetStory || isOwn) return;
 
+    const prevReaction = myReactionsMap[targetStory.id] ?? targetStory.myReaction ?? null;
     const clientMessageId = retryClientId || crypto.randomUUID();
     const recipientId = String(targetStory.user?.id || activeGroup?.user?.id || '');
     const payloadObj = {
@@ -1198,40 +1263,79 @@ const StoryViewer = forwardRef(function StoryViewer(
       emoji,
     };
 
+    try {
+      setReacting(true);
+      setReactionPickerOpen(false);
+      setMyReactionsMap((prev) => ({ ...prev, [targetStory.id]: emoji }));
+      await reactToStory(targetStory.id, emoji);
+      setBurst(emoji);
+      setTimeout(() => setBurst(null), 700);
+      setReactionBarOpen(false);
+
+      // Best-effort DM notification to status owner (if E2E keys are present)
+      sendSealedStoryDm({ clientMessageId, recipientId, payloadObj }).catch(() => {
+        removeOfflineMessage(currentUserId, clientMessageId).catch(() => {});
+      });
+    } catch (err) {
+      setMyReactionsMap((prev) => ({ ...prev, [targetStory.id]: prevReaction }));
+      const msg = err.response?.data?.error || err.message || 'Failed to react';
+      onError?.(msg);
+    } finally {
+      setReacting(false);
+    }
+  }
+
+  async function handleSendStickerReply(sticker) {
+    if (!sticker || sendingReply || !story || isOwn) return;
+    const clientMessageId = crypto.randomUUID();
+    const recipientId = String(story.user?.id || activeGroup?.user?.id || '');
+    const payloadObj = {
+      type: 'story_reply',
+      storyId: story.id,
+      mediaType: story.mediaType,
+      caption: story.caption || story.textContent || null,
+      replyMediaKind: 'sticker',
+      sticker: {
+        id: sticker.id,
+        emoji: sticker.emoji,
+        label: sticker.label,
+        bg: sticker.bg,
+      },
+    };
+
+    setStickerPickerOpen(false);
+    setReactionBarOpen(false);
     upsertReplyOutbox({
       id: clientMessageId,
-      storyId: targetStory.id,
+      storyId: story.id,
       recipientId,
-      label: `Reaction ${emoji}`,
-      status: 'pending',
+      label: `Sticker ${sticker.emoji}`,
+      status: 'sending',
       error: '',
     });
 
     try {
-      setReacting(true);
-      setReactionPickerOpen(false);
-      upsertReplyOutbox({ id: clientMessageId, status: 'sending', error: '' });
+      setSendingReply(true);
       await sendSealedStoryDm({ clientMessageId, recipientId, payloadObj });
       removeReplyOutbox(clientMessageId);
-      setBurst(emoji);
-      setTimeout(() => setBurst(null), 700);
+      notifyReplySent('Sticker sent');
     } catch (err) {
       if (!isRetryableReplyError(err)) {
         await removeOfflineMessage(currentUserId, clientMessageId).catch(() => {});
       }
-      const msg = err.response?.data?.error || err.message || 'Failed to react';
+      const msg = err.response?.data?.error || err.message || 'Failed to send sticker';
       upsertReplyOutbox({
         id: clientMessageId,
-        storyId: targetStory.id,
+        storyId: story.id,
         recipientId,
-        label: `Reaction ${emoji}`,
+        label: `Sticker ${sticker.emoji}`,
         status: 'failed',
         error: msg,
-        retry: () => handleReact(emoji, clientMessageId, targetStory),
+        retry: () => handleSendStickerReply(sticker),
       });
       onError?.(msg);
     } finally {
-      setReacting(false);
+      setSendingReply(false);
     }
   }
 
@@ -1636,9 +1740,9 @@ const StoryViewer = forwardRef(function StoryViewer(
             </div>
           )}
 
-          {!isOwn && story.allowReplies !== false && (
+          {!isOwn && (
             <form
-              className="story-reply-bar"
+              className={`story-reply-bar${reactionBarOpen ? ' is-open' : ''}`}
               onSubmit={(e) => {
                 e.preventDefault();
                 handleSendReply();
@@ -1706,23 +1810,36 @@ const StoryViewer = forwardRef(function StoryViewer(
                   <button
                     key={emoji}
                     type="button"
-                    className="story-quick-react-btn"
+                    className={`story-quick-react-btn${activeReaction === emoji ? ' active' : ''}`}
                     disabled={reacting || replyRecording}
                     aria-label={`React with ${emoji}`}
+                    aria-pressed={activeReaction === emoji}
                     onClick={() => handleReact(emoji)}
                   >
                     {emoji}
                   </button>
                 ))}
+                {reactionBarOpen && (
+                  <button
+                    type="button"
+                    className="story-quick-react-close"
+                    aria-label="Close reactions"
+                    onClick={() => setReactionBarOpen(false)}
+                  >
+                    <X size={15} strokeWidth={2.2} />
+                  </button>
+                )}
               </div>
 
-              <input
-                ref={replyFileInputRef}
-                type="file"
-                accept="image/*,video/*,audio/*"
-                hidden
-                onChange={handleReplyFileChange}
-              />
+              {story.allowReplies !== false && (
+                <>
+                  <input
+                    ref={replyFileInputRef}
+                    type="file"
+                    accept="image/*,video/*,audio/*"
+                    hidden
+                    onChange={handleReplyFileChange}
+                  />
 
               <div className="story-reply-row-main">
                 <button
@@ -1792,16 +1909,17 @@ const StoryViewer = forwardRef(function StoryViewer(
 
                 <button
                   type="button"
-                  className={`story-icon-btn ${reactionPickerOpen ? 'open' : ''}`}
-                  aria-label={reactionPickerOpen ? 'Close reactions' : 'More emoji reactions'}
-                  disabled={reacting || replyRecording}
+                  className={`story-icon-btn ${stickerPickerOpen ? 'open' : ''}`}
+                  aria-label={stickerPickerOpen ? 'Close sticker picker' : 'Send a sticker'}
+                  disabled={sendingReply || replyRecording}
                   onClick={() => {
-                    setReactionPickerOpen((v) => !v);
+                    setStickerPickerOpen((v) => !v);
                     setEmojiPickerOpen(false);
+                    setReactionPickerOpen(false);
                     setGifPickerOpen(false);
                   }}
                 >
-                  {reactionPickerOpen ? <X size={17} strokeWidth={2.2} /> : <Smile size={18} strokeWidth={2} />}
+                  {stickerPickerOpen ? <X size={17} strokeWidth={2.2} /> : <Sticker size={18} strokeWidth={2} />}
                 </button>
 
                 <button
@@ -1813,11 +1931,20 @@ const StoryViewer = forwardRef(function StoryViewer(
                     setGifPickerOpen((v) => !v);
                     setEmojiPickerOpen(false);
                     setReactionPickerOpen(false);
+                    setStickerPickerOpen(false);
                   }}
                 >
                   {gifPickerOpen ? <X size={17} strokeWidth={2.2} /> : 'GIF'}
                 </button>
               </div>
+
+              {stickerPickerOpen && (
+                <StickerPicker
+                  disabled={sendingReply}
+                  onSelect={handleSendStickerReply}
+                  onClose={() => setStickerPickerOpen(false)}
+                />
+              )}
 
               {emojiPickerOpen && (
                 <div className="story-emoji-picker anchored-left">
@@ -1947,6 +2074,8 @@ const StoryViewer = forwardRef(function StoryViewer(
                     ))}
                   </div>
                 </div>
+              )}
+                </>
               )}
             </form>
           )}

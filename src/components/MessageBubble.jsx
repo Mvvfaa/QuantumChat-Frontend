@@ -747,14 +747,25 @@ function MessageBubble({
                   </div>
                   <div className="story-reply-quote-meta">
                     <span className="story-reply-quote-label">
-                      {isMine ? 'You replied to their story' : 'Replied to your story'}
+                      Status · {isMine ? 'You replied' : 'Replied to your status'}
                     </span>
                     {storyReplyPayload.caption ? (
                       <span className="story-reply-quote-caption">{storyReplyPayload.caption}</span>
                     ) : null}
                   </div>
                 </button>
-                 {storyReplyPayload.replyMediaKind === 'gif' && storyReplyPayload.gifUrl ? (
+                 {storyReplyPayload.replyMediaKind === 'sticker' && storyReplyPayload.sticker ? (
+                  <div
+                    className="story-reply-sticker"
+                    style={{ background: storyReplyPayload.sticker.bg || 'linear-gradient(135deg, #4776e6, #8e54e9)' }}
+                    aria-label={storyReplyPayload.sticker.label || 'Sticker'}
+                  >
+                    <span className="story-reply-sticker-emoji">{storyReplyPayload.sticker.emoji}</span>
+                    {storyReplyPayload.sticker.label && (
+                      <span className="story-reply-sticker-label">{storyReplyPayload.sticker.label}</span>
+                    )}
+                  </div>
+                ) : storyReplyPayload.replyMediaKind === 'gif' && storyReplyPayload.gifUrl ? (
                   // Legacy pre-encryption GIF replies — still stored as a plaintext URL
                   <img
                     src={storyReplyPayload.gifUrl}

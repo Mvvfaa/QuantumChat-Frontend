@@ -117,8 +117,22 @@ function probeMediaDuration(file) {
 
 
 
-function buildStoryEnvelopes(audience, keyB64, ivB64) {
-  const secretPayload = JSON.stringify({ keyB64, ivB64 });
+/**
+ * Each envelope seals the media key for one viewer. The caption and its free
+ * placement ride along inside it: the server drops plaintext captions on sealed
+ * stories, so this is the only way they reach viewers without leaking.
+ */
+function buildStoryEnvelopes(audience, keyB64, ivB64, captionMeta = null) {
+  const secret = { keyB64, ivB64 };
+  const caption = typeof captionMeta?.caption === 'string' ? captionMeta.caption.trim().slice(0, 200) : '';
+  if (caption) {
+    secret.caption = caption;
+    secret.captionMode = captionMeta.captionMode === 'free' ? 'free' : 'fixed';
+    if (secret.captionMode === 'free' && captionMeta.captionStyle) {
+      secret.captionStyle = captionMeta.captionStyle;
+    }
+  }
+  const secretPayload = JSON.stringify(secret);
   return audience.map((u) => {
     const keys = (u.publicKeys || []).filter(Boolean);
     if (!keys.length) throw new Error(`Missing X5 keys for ${u.username || u.id}`);
@@ -441,7 +455,14 @@ const StoriesRail = forwardRef(function StoriesRail(
         let hasMoreAudience = true;
         while (hasMoreAudience) {
           const { data } = await client.get('/stories/audience-keys', {
-            params: { limit: 100, ...(audienceCursor ? { cursor: audienceCursor } : {}) },
+            params: {
+              limit: 100,
+              ...(audienceCursor ? { cursor: audienceCursor } : {}),
+              ...(options.audienceMode ? { audienceMode: options.audienceMode } : {}),
+              ...(Array.isArray(options.audienceUsers) && options.audienceUsers.length
+                ? { audienceUsers: options.audienceUsers.join(',') }
+                : {}),
+            },
           });
           for (const recipient of data.data || []) {
             if (!recipient.publicKeys?.length) {
@@ -471,7 +492,11 @@ const StoriesRail = forwardRef(function StoriesRail(
           );
         }
 
-        const envelopes = buildStoryEnvelopes(audience, sealed.keyB64, sealed.ivB64);
+        const envelopes = buildStoryEnvelopes(audience, sealed.keyB64, sealed.ivB64, {
+          caption: options.caption,
+          captionMode: options.captionMode,
+          captionStyle: options.captionStyle,
+        });
 
         form.append(
           'file',
@@ -502,12 +527,25 @@ const StoriesRail = forwardRef(function StoriesRail(
         form.append('captionStyle', JSON.stringify(options.captionStyle));
       }
       form.append('status', status);
+      if (options.audienceMode) {
+        form.append('audienceMode', options.audienceMode);
+        form.append('audienceUsers', JSON.stringify(options.audienceUsers || []));
+      }
       if (status === 'scheduled' && options.publishAt) {
         form.append('publishAt', options.publishAt);
       }
 
       setUploadPhase('upload');
       await client.post('/stories', form, { timeout: 5 * 60 * 1000 });
+      if (options.audienceMode && currentUser) {
+        onUserUpdated?.({
+          ...currentUser,
+          lastStoryAudience: {
+            mode: options.audienceMode,
+            users: options.audienceUsers || [],
+          },
+        });
+      }
       await removeOfflineMedia(currentUser.id, clientStoryId);
       removePendingUpload?.(clientStoryId);
       if (status === 'published') await loadStories();
@@ -861,6 +899,7 @@ const StoriesRail = forwardRef(function StoriesRail(
          file={pendingQueue[pendingIndex]}
           previewUrl={pendingPreviewUrl}
           friends={storyFriends}
+          initialAudience={currentUser?.lastStoryAudience}
           onCancel={closeComposer}
           onConfirm={confirmPostStory}
           uploading={uploading}
@@ -876,6 +915,7 @@ const StoriesRail = forwardRef(function StoriesRail(
           <Suspense fallback={<ModalLoadingFallback />}>
             <TextStoryComposer
               friends={storyFriends}
+              initialAudience={currentUser?.lastStoryAudience}
               onCancel={() => setTextComposerOpen(false)}
               onConfirm={confirmPostTextStory}
               uploading={uploading}
@@ -1096,6 +1136,7 @@ function StoryComposer({
   file,
   previewUrl,
   friends = [],
+  initialAudience = null,
   onCancel,
   onConfirm,
   uploading,
@@ -1105,7 +1146,7 @@ function StoryComposer({
   error,
   onError,
 }) {
-  const opts = useStoryPublishOptions(DEFAULT_TTL_MS);
+  const opts = useStoryPublishOptions(DEFAULT_TTL_MS, initialAudience);
   const [showPreview, setShowPreview] = useState(false);
   const [localError, setLocalError] = useState('');
   const imagePreviewRef = useRef(null);

@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import StoryMentionPicker from './StoryMentionPicker.jsx';
+import UserAvatar from './UserAvatar.jsx';
+import { getDisplayName } from '../utils/getDisplayName.js';
 import { safeStoryObjectUrl } from '../utils/storyMedia.js';
 
 const TTL_PRESETS = [
@@ -20,7 +22,13 @@ export function defaultScheduleLocalValue() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function useStoryPublishOptions(initialTtl = DEFAULT_TTL_MS) {
+const AUDIENCE_MODES = [
+  { value: 'friends', label: 'My contacts' },
+  { value: 'friends_except', label: 'My contacts except…' },
+  { value: 'selected', label: 'Only share with…' },
+];
+
+export function useStoryPublishOptions(initialTtl = DEFAULT_TTL_MS, initialAudience = null) {
   const [preset, setPreset] = useState(initialTtl);
   const [customMode, setCustomMode] = useState(false);
   const [customValue, setCustomValue] = useState(24);
@@ -35,6 +43,14 @@ export function useStoryPublishOptions(initialTtl = DEFAULT_TTL_MS) {
     x: 50, y: 85, fontSize: 22, color: '#ffffff', background: 'rgba(0,0,0,0.35)', align: 'center',
   });
   const [mentions, setMentions] = useState([]); // [{ id, username, visibility: 'public'|'hidden' }]
+  const [audienceMode, setAudienceMode] = useState(() =>
+    ['friends', 'friends_except', 'selected'].includes(initialAudience?.mode)
+      ? initialAudience.mode
+      : 'friends'
+  );
+  const [audienceUsers, setAudienceUsers] = useState(() =>
+    Array.isArray(initialAudience?.users) ? initialAudience.users.map(String) : []
+  );
 
   function computeTtlMs() {
     if (customMode) {
@@ -50,7 +66,12 @@ export function useStoryPublishOptions(initialTtl = DEFAULT_TTL_MS) {
     return preset;
   }
   function buildOptions(status) {
-    const opts = { status: status || 'published', viewOnce };
+    const opts = {
+      status: status || 'published',
+      viewOnce,
+      audienceMode,
+      audienceUsers: audienceMode === 'friends' ? [] : audienceUsers,
+    };
     opts.caption = caption.trim().slice(0, 200);
     opts.captionMode = captionMode;
     if (captionMode === 'free') opts.captionStyle = captionStyle;
@@ -92,9 +113,14 @@ export function useStoryPublishOptions(initialTtl = DEFAULT_TTL_MS) {
     setCaptionStyle,
     mentions,
     setMentions,
+    audienceMode,
+    setAudienceMode,
+    audienceUsers,
+    setAudienceUsers,
     computeTtlMs,
     buildOptions,
     TTL_PRESETS,
+    AUDIENCE_MODES,
   };
 }
 
@@ -240,6 +266,61 @@ export function StoryPublishControls({
           </div>
         )}
         <p className="story-composer-ttl-hint">Min 15 minutes · max 7 days. Media is sealed before upload.</p>
+      </div>
+
+      <div className="story-composer-audience">
+        <p className="story-composer-ttl-label">Who can see this status</p>
+        <div className="story-audience-modes" role="radiogroup" aria-label="Status audience">
+          {(opts.AUDIENCE_MODES || AUDIENCE_MODES).map((mode) => (
+            <button
+              key={mode.value}
+              type="button"
+              role="radio"
+              aria-checked={opts.audienceMode === mode.value}
+              className={`story-ttl-preset ${opts.audienceMode === mode.value ? 'active' : ''}`}
+              disabled={busy}
+              onClick={() => opts.setAudienceMode(mode.value)}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
+        {(opts.audienceMode === 'friends_except' || opts.audienceMode === 'selected') && (
+          <div className="story-audience-picker">
+            <p className="story-audience-picker-hint">
+              {opts.audienceMode === 'friends_except'
+                ? `Hide from (${opts.audienceUsers.length} selected)`
+                : `Share only with (${opts.audienceUsers.length} selected)`}
+            </p>
+            {friends.length === 0 ? (
+              <p className="story-audience-empty">No contacts yet</p>
+            ) : (
+              <div className="story-audience-friend-list">
+                {friends.map((friend) => {
+                  const fid = String(friend.id || friend._id);
+                  const checked = opts.audienceUsers.includes(fid);
+                  const name = getDisplayName(friend) || friend.username || 'User';
+                  return (
+                    <label key={fid} className={`story-audience-friend-item ${checked ? 'checked' : ''}`}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={busy}
+                        onChange={() => {
+                          opts.setAudienceUsers((prev) =>
+                            prev.includes(fid) ? prev.filter((x) => x !== fid) : [...prev, fid]
+                          );
+                        }}
+                      />
+                      <UserAvatar userId={fid} name={name} hasAvatar={Boolean(friend.hasAvatar)} size="xs" />
+                      <span>{name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="story-composer-options">

@@ -254,7 +254,7 @@ export async function renderTextStoryToFile(text, {
   return new File([blob], `text-status-${Date.now()}.jpg`, { type: 'image/jpeg' });
 }
 
-export default function TextStoryComposer({ friends = [], onCancel, onConfirm, uploading, onError }) {
+export default function TextStoryComposer({ friends = [], initialAudience = null, onCancel, onConfirm, uploading, onError }) {
   const [text, setText] = useState('');
   const [backgroundId, setBackgroundId] = useState(BACKGROUNDS[0].id);
   const [fontId, setFontId] = useState(FONTS[0].id);
@@ -283,7 +283,7 @@ export default function TextStoryComposer({ friends = [], onCancel, onConfirm, u
   const [rendering, setRendering] = useState(false);
   const [previewFile, setPreviewFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
-  const opts = useStoryPublishOptions();
+  const opts = useStoryPublishOptions(undefined, initialAudience);
 
   const bg = useMemo(
     () => BACKGROUNDS.find((b) => b.id === backgroundId) || BACKGROUNDS[0],

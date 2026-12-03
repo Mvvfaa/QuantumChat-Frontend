@@ -92,6 +92,65 @@ export function unlockStoryKey(story, currentUserId) {
   return { ok: false, reason: 'no-secret', targetPublicKey: envelopes[0]?.targetPublicKey };
 }
 
+// Only plain colours may come from a sealed caption style: no url(), var(), etc.
+const SAFE_CSS_COLOR = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.\s,%]+\)|[a-z]{3,20})$/i;
+
+function clampNumber(n, min, max, fallback) {
+  const v = Number(n);
+  return Number.isFinite(v) ? Math.min(Math.max(v, min), max) : fallback;
+}
+
+/** Validate a caption style decrypted from an envelope (it is sender-controlled). */
+export function sanitizeCaptionStyle(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const color = typeof raw.color === 'string' ? raw.color.trim() : '';
+  const background = typeof raw.background === 'string' ? raw.background.trim() : '';
+  return {
+    x: clampNumber(raw.x, 0, 100, 50),
+    y: clampNumber(raw.y, 0, 100, 85),
+    fontSize: clampNumber(raw.fontSize, 12, 48, 22),
+    color: color.length <= 30 && SAFE_CSS_COLOR.test(color) ? color : '#ffffff',
+    background:
+      background.length <= 30 && SAFE_CSS_COLOR.test(background) ? background : 'rgba(0,0,0,0.35)',
+    align: ['left', 'center', 'right'].includes(raw.align) ? raw.align : 'center',
+  };
+}
+
+const sealedCaptionCache = new Map();
+
+/**
+ * Sealed stories cannot send their caption to the server in plaintext, so the
+ * caption (and free-placement style) travel inside each viewer's encrypted
+ * envelope next to the media key. Returns the story with those fields filled in
+ * from the envelope, or the story unchanged when there is nothing to add.
+ */
+export function withSealedCaption(story, currentUserId) {
+  if (!story?.sealed || story.caption) return story;
+  const uid = String(currentUserId?.id || currentUserId || '');
+  if (!uid || !story.id) return story;
+
+  const cacheKey = `${story.id}:${uid}`;
+  let meta = sealedCaptionCache.get(cacheKey);
+  if (meta === undefined) {
+    meta = null;
+    const unlocked = unlockStoryKey(story, uid);
+    const payload = unlocked?.ok ? unlocked.payload : null;
+    const caption = typeof payload?.caption === 'string' ? payload.caption.trim().slice(0, 200) : '';
+    if (caption) {
+      const captionMode = payload.captionMode === 'free' ? 'free' : 'fixed';
+      meta = {
+        caption,
+        captionMode,
+        captionStyle: captionMode === 'free' ? sanitizeCaptionStyle(payload.captionStyle) : null,
+      };
+      if (meta.captionMode === 'free' && !meta.captionStyle) meta.captionMode = 'fixed';
+    }
+    // Only cache once the key has opened; a missing keyring may be imported later.
+    if (unlocked?.ok) sealedCaptionCache.set(cacheKey, meta);
+  }
+  return meta ? { ...story, ...meta } : story;
+}
+
 export function viewerCanSeeStory(story, currentUserId) {
   if (!story?.sealed) return true;
   const uid = String(currentUserId?.id || currentUserId || '');
