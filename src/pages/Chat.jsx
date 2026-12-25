@@ -170,6 +170,7 @@ import { setVoiceThreadOrder } from "../utils/voicePlaybackQueue.js";
 const AIAssistantPanel = lazy(() => import("../components/AIAssistantPanel.jsx"));
 const CameraCapture = lazy(() => import("../components/CameraCapture.jsx"));
 const ChatFolderModal = lazy(() => import("../components/ChatFolderModal.jsx"));
+const CollaborativeCanvas = lazy(() => import("../components/chat/CollaborativeCanvas.jsx"));
 const ChatMediaModal = lazy(() => import("../components/chat/ChatMediaModal.jsx"));
 const ChatThemeModal = lazy(() => import("../components/ChatThemeModal.jsx"));
 const CreateGroupModal = lazy(() => import("../components/CreateGroupModal.jsx"));
@@ -441,11 +442,15 @@ export default function Chat() {
   const [moderationBannerDismissed, setModerationBannerDismissed] = useState(false);
   const [composerHelpOpen, setComposerHelpOpen] = useState(false);
   const [composerPlusOpen, setComposerPlusOpen] = useState(false);
+  const [drawTogetherOpen, setDrawTogetherOpen] = useState(false);
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
   const [gifQuery, setGifQuery] = useState('');
   const [gifResults, setGifResults] = useState([]);
   const [gifLoading, setGifLoading] = useState(false);
   const [gifSending, setGifSending] = useState(false);
+  useEffect(() => {
+    setDrawTogetherOpen(false);
+  }, [selected?.type, selected?.id]);
   const [infoPanelOpen, setInfoPanelOpenState] = useState(() =>
     getInfoPanelOpen(),
   );
@@ -7359,6 +7364,8 @@ useEffect(() => {
         onClose={() => setComposerPlusOpen(false)}
         onAttach={() => fileInputRef.current?.click()}
         onCamera={() => setCameraOpen(true)}
+        showDrawTogether={Boolean(selected && ['dm', 'group'].includes(selected.type))}
+        onDrawTogether={() => setDrawTogetherOpen(true)}
         showGroupTools={isGroupChat}
         canAnnounce={Boolean(
           isGroupChat && activeGroup && isGroupAdmin(activeGroup, user.id),
@@ -7579,6 +7586,18 @@ useEffect(() => {
               )}
           </InfoPanel>
         </BottomSheet>
+      )}
+      {drawTogetherOpen && selected && ['dm', 'group'].includes(selected.type) && (
+        <LazyChunkErrorBoundary onClose={() => setDrawTogetherOpen(false)}>
+          <Suspense fallback={<ModalLoadingFallback />}>
+            <CollaborativeCanvas
+              conversation={{ type: selected.type, id: selected.id }}
+              currentUser={user}
+              title={title}
+              onClose={() => setDrawTogetherOpen(false)}
+            />
+          </Suspense>
+        </LazyChunkErrorBoundary>
       )}
     </ChatShell>
   );
